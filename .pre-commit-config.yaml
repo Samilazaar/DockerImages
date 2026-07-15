@@ -1,0 +1,20 @@
+# .pre-commit-config.yaml
+# Barrière n°1 : contrôles automatiques AVANT chaque commit (sur ta machine).
+# Installation (une fois) :  pipx install pre-commit  &&  pre-commit install
+# Test manuel :              pre-commit run --all-files
+repos:
+  # --- Anti-fuite de secrets : bloque un commit contenant mot de passe / clé / token
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.21.2
+    hooks:
+      - id: gitleaks
+
+  # --- Hygiène de base des fichiers
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: detect-private-key        # empêche de committer une clé privée
+      - id: end-of-file-fixer         # fichier terminé par une seule ligne vide
+      - id: trailing-whitespace       # supprime les espaces en fin de ligne
+      - id: check-added-large-files   # bloque les gros fichiers ajoutés par erreur
+        args: ['--maxkb=1024']

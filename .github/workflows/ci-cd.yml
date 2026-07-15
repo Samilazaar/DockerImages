@@ -1,0 +1,69 @@
+# .github/workflows/ci-cd.yml
+# Chaîne CI/CD SkillHub : à chaque push, on TESTE l'image, et on ne DÉPLOIE
+# sur le serveur QUE si les tests sont verts (barrière "test avant déploiement").
+name: CI-CD SkillHub
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:        # permet aussi de lancer à la main depuis l'onglet Actions
+
+jobs:
+  # =====================================================================
+  # JOB 1 — CI : on charge l'image et on vérifie qu'elle démarre (smoke test)
+  # =====================================================================
+  test:
+    name: CI - Test de l'image
+    runs-on: ubuntu-latest
+    steps:
+      - name: Récupérer le repo (avec l'image LFS)
+        uses: actions/checkout@v4
+        with:
+          lfs: true          # nécessaire pour télécharger skillhub-app.tar.gz
+
+      - name: Charger l'image dans Docker
+        run: docker load -i skillhub-app.tar.gz
+
+      - name: Démarrer un conteneur de test
+        run: docker run -d --name skillhub-test -p 8080:80 skillhub-app:latest
+
+      - name: Smoke test — le serveur web répond-il ?
+        run: |
+          echo "Attente du démarrage de l'app..."
+          for i in $(seq 1 15); do
+            code=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8080 || echo "000")
+            if [ "$code" != "000" ]; then
+              echo "✅ L'application répond (HTTP $code)."
+              exit 0
+            fi
+            echo "  tentative $i/15 (pas encore de réponse)..."
+            sleep 3
+          done
+          echo "❌ Aucune réponse du serveur — logs du conteneur :"
+          docker logs skillhub-test
+          exit 1              # échec => le job "deploy" ne se lancera PAS
+
+      - name: Nettoyage
+        if: always()
+        run: docker rm -f skillhub-test || true
+
+  # =====================================================================
+  # JOB 2 — CD : déploiement sur le VPS, UNIQUEMENT si le job "test" a réussi
+  # On met à jour le vrai stack docker compose (app + bases + keycloak).
+  # =====================================================================
+  deploy:
+    name: CD - Déploiement VPS
+    needs: test              # <-- LA BARRIÈRE : attend que "test" soit vert
+    runs-on: ubuntu-latest
+    steps:
+      - name: Mettre à jour le stack skillhub sur le VPS
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          script: |
+            cd ~/skillhub
+            docker compose pull        # récupère les dernières images depuis ghcr.io
+            docker compose up -d        # relance proprement (sans coupure inutile)
+            docker compose ps           # affiche l'état final dans les logs Actions
